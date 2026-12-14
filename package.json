@@ -12,6 +12,7 @@
     "prisma:push": "prisma db push",
     "migrate:mongodb-to-postgres": "tsx src/prisma/migrate-mongodb-to-postgres.ts",
     "prisma:seed": "tsx src/prisma/seed.ts",
+    "admin:bootstrap": "tsx src/prisma/bootstrap-superadmin.ts",
     "postinstall": "prisma generate",
     "seed:demo": "tsx src/prisma/seed-demo.ts",
     "reset:demo": "tsx src/prisma/reset-demo.ts",
