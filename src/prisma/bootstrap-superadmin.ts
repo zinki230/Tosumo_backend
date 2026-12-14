@@ -22,7 +22,12 @@ async function main() {
 
   const user = await prisma.$transaction(async (tx) => {
     // Serialize concurrent bootstrap attempts so only one can create the first system admin.
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${LOCK_KEY})::bigint)`;
+    await tx.$queryRaw`
+      WITH lock AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock(hashtext(${LOCK_KEY})::bigint)
+      )
+      SELECT true AS locked FROM lock
+    `;
 
     const existingAdmin = await tx.user.findFirst({
       where: { role: { in: ['admin', 'superadmin'] }, deletedAt: null },
