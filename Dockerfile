@@ -35,4 +35,4 @@ EXPOSE 3000
 
 ENV NODE_ENV=production
 
-CMD ["sh", "-c", "npm run prisma:migrate && npm run seed:demo && if [ -n \"$BOOTSTRAP_SUPERADMIN_EMAIL\" ]; then npm run admin:bootstrap || echo 'Initial superadmin bootstrap failed; starting API anyway.'; fi && node dist/server.js"]
+CMD ["sh", "-c", "npm run prisma:migrate && npm run seed:demo && node dist/server.js"]
