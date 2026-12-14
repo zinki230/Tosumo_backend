@@ -715,3 +715,17 @@ model PaymentTransaction {
   @@index([appointmentId])
   @@index([status])
 }
+
+// Cameroon administrative units used by account and facility registration.
+model Locality {
+  id        String    @id
+  nameLocal String
+  nameEn    String?
+  level     String
+  parentId  String?
+  parent    Locality? @relation("LocalityHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Locality[] @relation("LocalityHierarchy")
+
+  @@index([level])
+  @@index([parentId])
+}

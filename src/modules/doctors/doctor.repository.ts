@@ -26,7 +26,7 @@ export class DoctorRepository {
   }
 
   async findAll(institutionId?: string) {
-    const where: any = { isVerified: true, deletedAt: null };
+    const where: any = { isVerified: true, deletedAt: null, user: { isActive: true, deletedAt: null, isDemoAccount: false } };
     
     // Filter by institution for institution_admin
     if (institutionId) {
@@ -71,7 +71,7 @@ export class DoctorRepository {
   }
 
   private readonly allowedProfileFields = [
-    'title', 'firstName', 'lastName', 'specialty', 'bio', 'profilePhotoUrl',
+    'title', 'firstName', 'lastName', 'specialty', 'licenseNumber', 'yearsOfExperience', 'bio', 'profilePhotoUrl', 'isAvailable',
     'consultationFee', 'languages', 'address', 'city', 'region', 'education',
     'certifications', 'documents',
   ];

@@ -2,10 +2,34 @@ import { Response, NextFunction } from 'express';
 import { DoctorService } from './doctor.service';
 import { AuthenticatedRequest } from '@shared/types';
 import { ForbiddenError } from '@shared/utils/errors';
+import { AuditService } from '@modules/audit/audit.service';
 
 const doctorService = new DoctorService();
+const auditService = new AuditService();
 
 export class DoctorController {
+  async adminUpdate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const doctor = await doctorService.getById(String(req.params.id));
+      if (req.user!.role === 'institution_admin' && (!req.user!.institutionId || !doctor.institutions.some((link: any) => link.institutionId === req.user!.institutionId))) {
+        throw new ForbiddenError('Ce médecin ne relève pas de votre établissement');
+      }
+      if (req.user!.role === 'institution_admin' && req.body?.institutionId && req.body.institutionId !== req.user!.institutionId) {
+        throw new ForbiddenError('Vous ne pouvez pas déplacer ce médecin vers un autre établissement');
+      }
+      const updated = await doctorService.adminUpdate(String(req.params.id), req.body);
+      await auditService.logRequest(req, {
+        userId: req.user!.userId,
+        institutionId: req.user!.role === 'institution_admin' ? req.user!.institutionId : undefined,
+        action: 'update_doctor',
+        entity: 'doctor',
+        entityId: updated.id,
+        description: `Modification de la fiche Dr ${updated.firstName} ${updated.lastName}`,
+      });
+      res.json({ success: true, data: updated });
+    } catch (error) { next(error); }
+  }
+
   async getAll(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const institutionId = req.user!.role === 'institution_admin' ? req.user!.institutionId : undefined;

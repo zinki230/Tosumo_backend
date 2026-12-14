@@ -7,16 +7,49 @@ import { AuditService } from '../audit/audit.service';
 import { DoctorService } from '../doctors/doctor.service';
 import { authorize } from '@shared/middleware/auth';
 import { UserRole } from '@shared/types';
+import { hashPassword } from '@shared/utils/password';
+import { normalizeCameroonPhone } from '@shared/utils/phone';
 
 const router = Router();
 const auditService = new AuditService();
 const doctorService = new DoctorService();
 const dashboardRoles = [UserRole.ADMIN, UserRole.SUPERADMIN, UserRole.INSTITUTION_ADMIN];
 
+router.post('/staff', authenticate, authorize(UserRole.ADMIN, UserRole.SUPERADMIN), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const phone = normalizeCameroonPhone(String(req.body?.phone ?? ''));
+    const password = String(req.body?.password ?? '');
+    const role = String(req.body?.role ?? '');
+    const institutionId = String(req.body?.institutionId ?? '');
+    if (!email.includes('@') || !phone || password.length < 8 || ![UserRole.ADMIN, UserRole.INSTITUTION_ADMIN].includes(role as UserRole)) {
+      return res.status(400).json({ success: false, message: 'Email, téléphone, mot de passe (8 caractères minimum) et rôle valides obligatoires' });
+    }
+    if (role === UserRole.INSTITUTION_ADMIN && !institutionId) return res.status(400).json({ success: false, message: 'Choisissez un établissement pour ce compte' });
+    if (role === UserRole.ADMIN && req.user!.role !== UserRole.SUPERADMIN) return res.status(403).json({ success: false, message: 'Seul un super administrateur peut créer un administrateur système' });
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({ data: { email, phone, passwordHash: await hashPassword(password), role }, select: { id: true, email: true, phone: true, role: true, isActive: true, isEmailVerified: true, lastLoginAt: true, createdAt: true } });
+      if (role === UserRole.INSTITUTION_ADMIN) {
+        const institution = await tx.institution.findFirst({ where: { id: institutionId, deletedAt: null } });
+        if (!institution) throw new Error('Établissement introuvable');
+        await tx.institution.update({ where: { id: institutionId }, data: { createdByUserId: created.id } });
+      }
+      return created;
+    });
+    await auditService.logRequest(req, { userId: req.user!.userId, action: 'create_staff', entity: 'user', entityId: user.id, description: `Création d’un compte ${role}`, metadata: { role } });
+    res.status(201).json({ success: true, data: user });
+  } catch (error: any) {
+    if (error?.code === 'P2002') return res.status(409).json({ success: false, message: 'Cet email ou téléphone est déjà utilisé' });
+    if (error?.message === 'Établissement introuvable') return res.status(404).json({ success: false, message: error.message });
+    next(error);
+  }
+});
+
 // Get all users
 router.get('/users', authenticate, authorize(UserRole.ADMIN, UserRole.SUPERADMIN), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const users = await prisma.user.findMany({
+      where: { deletedAt: null, isDemoAccount: false },
       select: { id: true, email: true, phone: true, role: true, isActive: true, isEmailVerified: true, lastLoginAt: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -78,8 +111,11 @@ router.put('/doctors/:id/verify', authenticate, authorize(UserRole.ADMIN, UserRo
 router.get('/doctors', authenticate, authorize(...dashboardRoles), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { isVerified, specialty } = req.query;
-    const where: Record<string, unknown> = {};
-    if (isVerified !== undefined) where.isVerified = isVerified === 'true';
+    const isActive = req.query.isActive;
+    const userWhere: Record<string, unknown> = { deletedAt: null, isDemoAccount: false };
+    if (isActive === 'true' || isActive === 'false') userWhere.isActive = isActive === 'true';
+    const where: Record<string, unknown> = { deletedAt: null, user: userWhere };
+    if (isVerified === 'true' || isVerified === 'false') where.isVerified = isVerified === 'true';
     if (specialty) where.specialty = specialty;
     if (req.user!.role === UserRole.INSTITUTION_ADMIN) {
       if (!req.user!.institutionId) return res.status(403).json({ success: false, message: 'Institution access is not configured' });
@@ -88,7 +124,7 @@ router.get('/doctors', authenticate, authorize(...dashboardRoles), async (req: A
 
     const doctors = await prisma.doctor.findMany({
       where,
-      include: { user: { select: { email: true, phone: true, isActive: true } } },
+      include: { user: { select: { email: true, phone: true, isActive: true, lastLoginAt: true } }, institutions: { include: { institution: { select: { id: true, name: true, city: true, region: true } } } } },
       orderBy: { createdAt: 'desc' },
     });
     res.json({ success: true, data: doctors });
@@ -263,9 +299,9 @@ router.get('/dashboard', authenticate, authorize(UserRole.ADMIN, UserRole.SUPERA
       pendingVerifications,
       revenue,
     ] = await Promise.all([
-      prisma.user.count({ where: { isActive: true } }),
-      prisma.patient.count(),
-      prisma.doctor.count(),
+      prisma.user.count({ where: { isActive: true, deletedAt: null, isDemoAccount: false } }),
+      prisma.patient.count({ where: { deletedAt: null, user: { deletedAt: null, isDemoAccount: false } } }),
+      prisma.doctor.count({ where: { isVerified: true, deletedAt: null, user: { isActive: true, deletedAt: null, isDemoAccount: false } } }),
       prisma.appointment.count({ where: { deletedAt: null } }),
       prisma.doctor.count({ where: { isVerified: false } }),
       prisma.paymentTransaction.aggregate({ _sum: { amount: true }, where: { status: 'completed' } }),
@@ -408,5 +444,22 @@ router.get('/stats', authenticate, authorize(...dashboardRoles), async (req: Aut
   } catch (error) {
     next(error);
   }
+});
+
+router.put('/users/:id/role', authenticate, authorize(UserRole.ADMIN, UserRole.SUPERADMIN), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const role = String(req.body?.role ?? '');
+    const allowed = [UserRole.PATIENT, UserRole.DOCTOR, UserRole.INSTITUTION_ADMIN, UserRole.ADMIN, UserRole.SUPERADMIN];
+    if (!allowed.includes(role as UserRole)) return res.status(400).json({ success: false, message: 'Rôle invalide' });
+    const id = String(req.params.id);
+    if (id === req.user!.userId) return res.status(400).json({ success: false, message: 'Vous ne pouvez pas modifier votre propre rôle' });
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target || target.deletedAt) return res.status(404).json({ success: false, message: 'Compte introuvable' });
+    if ([UserRole.ADMIN, UserRole.INSTITUTION_ADMIN, UserRole.SUPERADMIN].includes(role as UserRole) && req.user!.role !== UserRole.SUPERADMIN) return res.status(403).json({ success: false, message: 'Seul un super administrateur peut attribuer un rôle de gestion' });
+    if (target.role === UserRole.SUPERADMIN && req.user!.role !== UserRole.SUPERADMIN) return res.status(403).json({ success: false, message: 'Seul un super administrateur peut modifier ce compte' });
+    const updated = await prisma.user.update({ where: { id }, data: { role }, select: { id: true, email: true, phone: true, role: true, isActive: true } });
+    await auditService.logRequest(req, { userId: req.user!.userId, action: 'change_role', entity: 'user', entityId: id, description: `Rôle du compte ${target.email} modifié`, metadata: { previousRole: target.role, newRole: role } });
+    return res.json({ success: true, data: updated });
+  } catch (error) { next(error); }
 });
 export default router;

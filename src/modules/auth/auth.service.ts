@@ -88,28 +88,25 @@ export class AuthService {
               licenseNumber: tempLicenseNumber,
             },
           });
-        } else if (
-          input.role === 'patient' && input.firstName?.trim() && input.lastName?.trim() &&
-          input.dateOfBirth && input.gender?.trim() && input.city?.trim()
-        ) {
+        } else if (input.role === 'patient') {
+          const isOnboarded = Boolean(
+            input.firstName?.trim() && input.lastName?.trim() && input.dateOfBirth &&
+            input.gender?.trim() && input.city?.trim(),
+          );
           const patient = await tx.patient.create({
             data: {
               userId: createdUser.id,
-              firstName: input.firstName.trim(),
-              lastName: input.lastName.trim(),
-              dateOfBirth: new Date(input.dateOfBirth),
-              gender: input.gender.trim(),
-              city: input.city.trim(),
-              isOnboarded: true,
-              onboardingStep: 5,
+              firstName: input.firstName?.trim() || null,
+              lastName: input.lastName?.trim() || null,
+              ...(input.dateOfBirth ? { dateOfBirth: new Date(input.dateOfBirth) } : {}),
+              ...(input.gender?.trim() ? { gender: input.gender.trim() } : {}),
+              ...(input.city?.trim() ? { city: input.city.trim() } : {}),
+              isOnboarded,
+              onboardingStep: isOnboarded ? 5 : 0,
             },
           });
-          await tx.medicalCard.create({
-            data: {
-              patientId: patient.id,
-              cardNumber: generateCardNumber(),
-              deletedAt: null,
-            },
+          if (isOnboarded) await tx.medicalCard.create({
+            data: { patientId: patient.id, cardNumber: generateCardNumber(), deletedAt: null },
           });
         }
 
@@ -147,11 +144,15 @@ export class AuthService {
       sendVerificationEmail(email, tokens.accessToken).catch(console.error);
     }
 
+    const patientProfile = user.role === 'patient'
+      ? await prisma.patient.findUnique({ where: { userId: user.id }, select: { id: true, isOnboarded: true } })
+      : null;
+
     return {
       user: {
         id: user.id,
-        patientId: (user as any).patientProfile?.id ?? null,
-        isOnboarded: (user as any).patientProfile?.isOnboarded ?? false,
+        patientId: patientProfile?.id ?? null,
+        isOnboarded: patientProfile?.isOnboarded ?? false,
         email: user.email,
         phone: user.phone,
         role: user.role,

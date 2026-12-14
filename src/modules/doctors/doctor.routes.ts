@@ -3,11 +3,17 @@ import { DoctorController } from './doctor.controller';
 import { authenticate } from '@shared/middleware/auth';
 import { validate } from '@shared/middleware/validate';
 import { changePasswordSchema } from './doctor.validation';
+import { authorize } from '@shared/middleware/auth';
+import { UserRole } from '@shared/types';
+import { getCameroonLocalities } from '../localities/locality.service';
 
 const router = Router();
 const controller = new DoctorController();
 
+router.get('/localities', async (_req, res) => res.json({ success: true, ...await getCameroonLocalities() }));
+
 router.post('/register', authenticate, controller.register);
+router.put('/admin/:id', authenticate, authorize(UserRole.ADMIN, UserRole.SUPERADMIN, UserRole.INSTITUTION_ADMIN), controller.adminUpdate);
 router.get('/', authenticate, controller.getAll);
 router.get('/profile', authenticate, controller.getProfile);
 router.put('/profile', authenticate, controller.updateProfile);

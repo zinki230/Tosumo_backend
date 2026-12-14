@@ -38,6 +38,24 @@ export class InstitutionService {
     return this.repository.create(data as any);
   }
 
+  async listForAdmin() {
+    return this.repository.findAllForAdmin();
+  }
+
+  async updateForAdmin(id: string, data: Record<string, unknown>) {
+    const current = await prisma.institution.findFirst({ where: { id, deletedAt: null } });
+    if (!current) throw new NotFoundError('Institution not found');
+    const allowed = ['name', 'type', 'phone', 'email', 'address', 'city', 'region', 'latitude', 'longitude', 'logoUrl', 'isVerified'];
+    const clean = Object.fromEntries(Object.entries(data).filter(([key]) => allowed.includes(key)));
+    return this.repository.update(id, { ...clean, version: { increment: 1 } });
+  }
+
+  async deleteForAdmin(id: string) {
+    const current = await prisma.institution.findFirst({ where: { id, deletedAt: null } });
+    if (!current) throw new NotFoundError('Institution not found');
+    return this.repository.update(id, { deletedAt: new Date(), version: { increment: 1 } });
+  }
+
   async createDoctor(institutionAdminUserId: string, data: {
     firstName: string;
     lastName: string;

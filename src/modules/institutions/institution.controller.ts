@@ -8,6 +8,43 @@ const institutionService = new InstitutionService();
 const auditService = new AuditService();
 
 export class InstitutionController {
+  async adminList(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try { res.json({ success: true, data: await institutionService.listForAdmin() }); } catch (error) { next(error); }
+  }
+
+  async adminCreate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const name = String(req.body?.name ?? '').trim();
+      const type = String(req.body?.type ?? '').trim();
+      if (!name || !['hospital', 'clinic', 'health_center', 'polyclinic', 'pharmacy', 'lab'].includes(type)) {
+        return res.status(400).json({ success: false, message: 'Nom et type d’établissement valides obligatoires' });
+      }
+      const institution = await institutionService.create({
+        name, type, phone: req.body.phone || null, email: req.body.email || null,
+        address: req.body.address || null, city: req.body.city || null,
+        region: req.body.region || null, isVerified: Boolean(req.body.isVerified),
+      });
+      await auditService.logRequest(req, { userId: req.user!.userId, action: 'create_institution', entity: 'institution', entityId: institution.id, description: `Création de l’établissement ${institution.name}` });
+      res.status(201).json({ success: true, data: institution });
+    } catch (error) { next(error); }
+  }
+
+  async adminUpdate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const institution = await institutionService.updateForAdmin(String(req.params.id), req.body);
+      await auditService.logRequest(req, { userId: req.user!.userId, action: 'update_institution', entity: 'institution', entityId: institution.id, description: `Modification de l’établissement ${institution.name}` });
+      res.json({ success: true, data: institution });
+    } catch (error) { next(error); }
+  }
+
+  async adminDelete(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const institution = await institutionService.deleteForAdmin(String(req.params.id));
+      await auditService.logRequest(req, { userId: req.user!.userId, action: 'delete_institution', entity: 'institution', entityId: institution.id, description: `Archivage de l’établissement ${institution.name}` });
+      res.json({ success: true, data: institution });
+    } catch (error) { next(error); }
+  }
+
   async getAll(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const filters = req.query as { type?: string; city?: string; region?: string };

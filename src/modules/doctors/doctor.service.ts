@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, NotFoundError, ForbiddenError, QrTokenU
 import { verifyQrToken, markQrTokenUsed } from '@shared/utils/qr';
 import { AccessService } from '@modules/access/access.service';
 import prisma from '@shared/database/prisma';
+import { normalizeCameroonPhone } from '@shared/utils/phone';
 
 export class DoctorService {
   private repository = new DoctorRepository();
@@ -54,6 +55,34 @@ export class DoctorService {
     const doctor = await this.repository.findByUserId(userId);
     if (!doctor) throw new NotFoundError('Doctor profile not found');
     return this.repository.update(doctor.id, data);
+  }
+
+  async adminUpdate(doctorId: string, data: Record<string, unknown>) {
+    const doctor = await this.repository.findById(doctorId);
+    if (!doctor) throw new NotFoundError('Doctor not found');
+    const profileData = { ...data };
+    const phone = typeof data.phone === 'string' ? normalizeCameroonPhone(data.phone) : undefined;
+    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : undefined;
+    delete profileData.phone;
+    delete profileData.email;
+    if (typeof data.phone === 'string' && !phone) throw new BadRequestError('Numéro de téléphone camerounais invalide');
+    if (email && !email.includes('@')) throw new BadRequestError('Adresse email invalide');
+    if (phone && phone !== doctor.user.phone) {
+      const other = await prisma.user.findUnique({ where: { phone }, select: { id: true } });
+      if (other && other.id !== doctor.userId) throw new ConflictError('Ce téléphone est déjà utilisé');
+    }
+    if (email && email !== doctor.user.email) {
+      const other = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      if (other && other.id !== doctor.userId) throw new ConflictError('Cet email est déjà utilisé');
+    }
+    const licenseNumber = typeof data.licenseNumber === 'string' ? data.licenseNumber.trim() : undefined;
+    if (licenseNumber && licenseNumber !== doctor.licenseNumber) {
+      const other = await this.repository.findByLicenseNumber(licenseNumber);
+      if (other && other.id !== doctorId) throw new ConflictError('Ce numéro de licence est déjà utilisé');
+      profileData.licenseNumber = licenseNumber;
+    }
+    if (phone || email) await prisma.user.update({ where: { id: doctor.userId }, data: { ...(phone ? { phone } : {}), ...(email ? { email } : {}) } });
+    return this.repository.update(doctorId, profileData);
   }
 
   async getAvailability(userId: string) {

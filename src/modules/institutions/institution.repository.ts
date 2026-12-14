@@ -1,6 +1,10 @@
 import prisma from '@shared/database/prisma';
 
 export class InstitutionRepository {
+  async findAllForAdmin() {
+    return prisma.institution.findMany({ where: { deletedAt: null }, orderBy: { name: 'asc' } });
+  }
+
   async findAll(filters?: { type?: string; city?: string; region?: string }) {
     const where: Record<string, unknown> = { deletedAt: null, isVerified: true };
     if (filters?.type) where.type = filters.type;
